@@ -54,8 +54,12 @@ function Write-Warn { param([string]$Text) Write-Host "    [!!] $Text" -Foregrou
 function Write-Fail { param([string]$Text) Write-Host "    [FAIL] $Text" -ForegroundColor Red; Write-Log "FAIL: $Text" }
 
 function Get-UsableNode {
-    $portable = Join-Path $script:toolsDir 'node\node.exe'
-    if (Test-Path -LiteralPath $portable) { return $portable }
+    $nodeRoot = Join-Path $script:toolsDir 'node'
+    $nodeDirs = @(Get-ChildItem -LiteralPath $nodeRoot -Directory -Filter 'node-v22*' -ErrorAction SilentlyContinue)
+    if ($nodeDirs.Count -gt 0) {
+        $portable = Join-Path $nodeDirs[0].FullName 'node.exe'
+        if (Test-Path -LiteralPath $portable) { return $portable }
+    }
     $cmd = Get-Command node -ErrorAction SilentlyContinue
     if ($cmd) {
         try {
@@ -111,8 +115,17 @@ function Ensure-Pnpm {
     if ($pnpm) { Write-Ok "pnpm 可用: $($pnpm.Source)"; return }
     if ($script:dry) { Write-Info '[DryRun] 将安装 pnpm（dsh 首次启动 profile 需要）'; return }
     Write-Info '安装 pnpm ...'
-    & $npmCmd install -g pnpm@11 --registry=https://registry.npmmirror.com --no-fund --no-audit
-    if ($LASTEXITCODE -ne 0) { throw 'pnpm 安装失败' }
+    $npmOutLog = Join-Path $script:toolsDir 'npm-install-pnpm.out.log'
+    $npmErrLog = Join-Path $script:toolsDir 'npm-install-pnpm.err.log'
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $npmCmd install -g pnpm@11 --registry=https://registry.npmmirror.com --no-fund --no-audit 1> $npmOutLog 2> $npmErrLog
+        $npmCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+    if ($npmCode -ne 0) { throw 'pnpm 安装失败' }
     $pnpm = Get-Command pnpm -ErrorAction SilentlyContinue
     if (-not $pnpm) { throw 'pnpm 安装后仍不可用' }
     Write-Ok "pnpm 就绪: $($pnpm.Source)"
@@ -132,8 +145,21 @@ function Install-DshNpm {
     $prefix = Join-Path $script:toolsDir 'dsh'
     New-Item -ItemType Directory -Force -Path $prefix | Out-Null
     if ($script:dry) { Write-Info '[DryRun] 将执行 npm install -g --prefix <工具目录>\dsh @deepseek-ai/dsh'; return (Join-Path $prefix 'dsh.cmd') }
-    & $npmCmd install -g --prefix $prefix '@deepseek-ai/dsh' --registry=https://registry.npmmirror.com --no-fund --no-audit
-    if ($LASTEXITCODE -ne 0) { throw 'npm 安装 dsh 失败（可尝试运行“源码构建安装.ps1”）' }
+    $npmOutLog = Join-Path $script:toolsDir 'npm-install-dsh.out.log'
+    $npmErrLog = Join-Path $script:toolsDir 'npm-install-dsh.err.log'
+    $oldEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & $npmCmd install -g --prefix $prefix '@deepseek-ai/dsh' --registry=https://registry.npmmirror.com --no-fund --no-audit 1> $npmOutLog 2> $npmErrLog
+        $npmCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $oldEap
+    }
+    if ($npmCode -ne 0) {
+        if (Test-Path -LiteralPath $npmErrLog) { Get-Content -LiteralPath $npmErrLog -Tail 20 | ForEach-Object { Write-Warn $_ } }
+        if (Test-Path -LiteralPath $npmOutLog) { Get-Content -LiteralPath $npmOutLog -Tail 5 | ForEach-Object { Write-Warn $_ } }
+        throw 'npm 安装 dsh 失败（可尝试运行“源码构建安装.ps1”）'
+    }
     $dshCmd = Join-Path $prefix 'dsh.cmd'
     if (-not (Test-Path -LiteralPath $dshCmd)) {
         $found = Get-ChildItem -LiteralPath $prefix -Filter 'dsh.cmd' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -148,9 +174,13 @@ function Set-OpenCodeConfig {
     Write-Step '写入 dsh 配置（OpenCode Go 网关，flash + pro 模型）'
     $settings = Join-Path $script:dshHome 'settings.yaml'
     if (Test-Path -LiteralPath $settings) {
-        $backup = '{0}.bak-{1}' -f $settings, (Get-Date -Format 'yyyyMMdd-HHmmss')
-        Copy-Item -LiteralPath $settings -Destination $backup -Force
-        Write-Info "已备份原配置: $backup"
+        if (-not $script:dry) {
+            $backup = '{0}.bak-{1}' -f $settings, (Get-Date -Format 'yyyyMMdd-HHmmss')
+            Copy-Item -LiteralPath $settings -Destination $backup -Force
+            Write-Info "已备份原配置: $backup"
+        } else {
+            Write-Info '[DryRun] 将备份原配置后写入'
+        }
     } else {
         New-Item -ItemType Directory -Force -Path $script:dshHome | Out-Null
     }
@@ -299,17 +329,20 @@ function Start-DshWeb {
 function Test-AgentPresets {
     Write-Step '验证 standard 预设'
     if ($script:dry) { Write-Info '[DryRun] 将调用 /api/agentPreset.list 确认 standard 存在'; return $true }
-    $body = @{ type = 'client-request'; rpcId = [guid]::NewGuid().ToString(); method = 'agentPreset.list'; payload = @{} } | ConvertTo-Json -Depth 6
-    try {
-        $resp = Invoke-RestMethod -Uri 'http://127.0.0.1:3080/api/agentPreset.list' -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 30
-        $ids = @($resp.result.value.presets | ForEach-Object id)
-        if ($ids -contains 'standard') { Write-Ok 'standard 预设已就绪'; return $true }
-        Write-Fail "standard 预设缺失（当前列表: $($ids -join ', ')）"
-        return $false
-    } catch {
-        Write-Fail "查询预设失败: $($_.Exception.Message)"
-        return $false
+    for ($attempt = 1; $attempt -le 10; $attempt++) {
+        $body = @{ type = 'client-request'; rpcId = [guid]::NewGuid().ToString(); method = 'agentPreset.list'; payload = @{} } | ConvertTo-Json -Depth 6
+        try {
+            $resp = Invoke-RestMethod -Uri 'http://127.0.0.1:3080/api/agentPreset.list' -Method Post -ContentType 'application/json' -Body $body -TimeoutSec 15
+            $ids = @($resp.result.value.presets | ForEach-Object id)
+            if ($ids -contains 'standard') { Write-Ok 'standard 预设已就绪'; return $true }
+            Write-Warn "standard 预设缺失（当前列表: $($ids -join ', ')），正在重试..."
+        } catch {
+            Write-Warn "查询预设失败（第 $attempt 次）: $($_.Exception.Message)"
+        }
+        Start-Sleep -Seconds 2
     }
+    Write-Fail 'standard 预设查询失败（可手动打开网页确认）'
+    return $false
 }
 
 function Main {
