@@ -30,6 +30,28 @@ No API keys are bundled or written into config files. The key lives only in your
 
 Uninstall: delete this folder; optionally remove `%USERPROFILE%\.dsh` and `%LOCALAPPDATA%\dsh-opencode-tools`.
 
+## Remote access (Tailscale / phone) / 远程访问
+
+`dsh web` binds `127.0.0.1` by default. To reach it from a phone over Tailscale:
+
+1. Keep the server on `127.0.0.1` and add a port proxy (run once as administrator):
+
+   `netsh interface portproxy add v4tov4 listenaddress=100.64.125.1 listenport=3080 connectaddress=127.0.0.1 connectport=3080`
+
+2. Allow the Tailscale host names in the USER profile patch — never edit files under `node_modules` or the npm cache. The bundle patch parser only accepts `!!js` scalars, and a malformed edit there stops `dsh` from starting at all.
+
+   Example `%USERPROFILE%\.dsh\profiles\web\cordis.patch.yml`:
+
+   ```yaml
+   - id: connection
+     config:
+       trustedHosts:
+         - 127.0.0.1
+         - localhost
+         - 100.64.125.1
+         - my-laptop.tailnet.ts.net
+   ```
+
 ## License / 许可证
 
 MIT License. The bundled `standard-agent.cordis.yml` comes from [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) (MIT).
