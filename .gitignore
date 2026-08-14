@@ -1,0 +1,7 @@
+# local logs and test artifacts
+*.log
+setup.log
+
+# OS junk
+.DS_Store
+Thumbs.db

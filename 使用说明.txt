@@ -1,0 +1,36 @@
+DeepSeek Harness（dsh）一键设置 OpenCode —— 朋友版
+====================================================
+
+这个工具把你的 DeepSeek Harness（马套/dsh）接到 OpenCode Go 网关，
+使用 deepseek-v4-flash（默认）和 deepseek-v4-pro 两个模型。
+
+一、需要准备
+  1. 一个 OpenCode 的 API Key（在 opencode.ai 账号后台获取）
+  2. Windows 10/11 电脑，能上网（不需要科学上网）
+
+二、使用步骤
+  1. 把整个文件夹解压到任意位置
+  2. 双击“双击开始.bat”
+  3. 第一次运行会提示输入 API Key（输入时不显示，粘贴后回车）
+  4. 等待安装完成（自动下载 Node/安装 dsh/写配置/启动网页）
+  5. 浏览器会自动打开 http://127.0.0.1:3080
+  6. 新建对话 -> 选择工作区 -> 开始使用
+
+三、以后怎么打开
+  以后直接双击“启动马套.bat”，会自动打开网页界面。
+
+四、常见问题
+  - 安装很慢？走的是国内镜像（npmmirror / gh-proxy），若某一步失败，
+    关掉后重新双击“双击开始.bat”即可，配置会接着完成。
+  - npm 方式失败？双击运行“源码构建安装.ps1”的备用方案
+    （右键 -> 使用 PowerShell 运行），耗时约 10-20 分钟。
+  - 选了工作区又闪掉/无法新建会话？本工具会自动补齐 standard 预设，
+    该问题即由此文件缺失引起。
+
+五、隐私说明
+  - API Key 只保存到 Windows 用户环境变量 OPENCODE_API_KEY，
+    不会写进本工具文件，也不会写进 dsh 配置文件。
+  - 本工具不收集任何信息；日志 setup.log 只记录步骤与错误，不含密钥。
+
+卸载：删除本文件夹即可；dsh 数据在 %USERPROFILE%\.dsh，Node 工具在
+%LOCALAPPDATA%\dsh-opencode-tools（想彻底删除时一并删掉）。
